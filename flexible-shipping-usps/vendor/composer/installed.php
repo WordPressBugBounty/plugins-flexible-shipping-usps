@@ -1,9 +1,9 @@
 <?php return array(
     'root' => array(
         'name' => 'octolize-plugin/flexible-shipping-usps',
-        'pretty_version' => '3.6.2',
-        'version' => '3.6.2.0',
-        'reference' => 'dcfec56f16c432d53ebc3722f82513637071d0dd',
+        'pretty_version' => '3.6.3',
+        'version' => '3.6.3.0',
+        'reference' => '0792964a3e4c7bf2708a3ba569e99262df564047',
         'type' => 'wordpress-plugin',
         'install_path' => __DIR__ . '/../../',
         'aliases' => array(),
@@ -11,9 +11,9 @@
     ),
     'versions' => array(
         'octolize-plugin/flexible-shipping-usps' => array(
-            'pretty_version' => '3.6.2',
-            'version' => '3.6.2.0',
-            'reference' => 'dcfec56f16c432d53ebc3722f82513637071d0dd',
+            'pretty_version' => '3.6.3',
+            'version' => '3.6.3.0',
+            'reference' => '0792964a3e4c7bf2708a3ba569e99262df564047',
             'type' => 'wordpress-plugin',
             'install_path' => __DIR__ . '/../../',
             'aliases' => array(),
