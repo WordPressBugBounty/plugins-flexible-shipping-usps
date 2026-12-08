@@ -65,13 +65,13 @@
 		"octolize/wp-shipping-extensions": "^1.5",
 		"phpunit/phpunit": "^7||^8||^9",
 		"wpdesk/phpstan-rules": "^1.1",
-		"wpdesk/usps-shipping-service": "^1.14.5",
+		"wpdesk/usps-shipping-service": "^2.0.1",
 		"wpdesk/wp-codeception": "^2.3.0",
 		"wpdesk/wp-code-sniffer": "^1",
 		"wpdesk/wp-logs": "^1.7.3",
 		"wpdesk/wp-plugin-flow-free": "^1.0.2",
 		"wpdesk/wp-pro-woocommerce-shipping": "^2",
-		"wpdesk/wp-usps-shipping-method": "^1.6.0",
+		"wpdesk/wp-usps-shipping-method": "^2.0",
 		"wpdesk/wp-woocommerce-shipping": "^3.18.0",
 		"wpdesk/wp-wpdesk-composer": "^3",
 		"wpdesk/wp-wpdesk-rating-petition": "^1.1",
@@ -102,6 +102,7 @@
 		"phpcs": "phpcs",
 		"phpcbf": "phpcbf src",
 		"phpstan": "php -d memory_limit=2G vendor/bin/phpstan",
+		"regen-phpstan-baseline": "vendor/bin/phpstan analyze -c phpstan.neon.dist --generate-baseline .phpstan-baseline.php --memory-limit=1G",
 		"phpunit-unit": "phpunit --configuration phpunit-unit.xml --coverage-text --colors=never",
 		"phpunit-integration": "phpunit --configuration phpunit-integration.xml --coverage-text --colors=never",
 		"docs": "apigen generate"
@@ -116,5 +117,5 @@
 			"url": "https://gitlab.octolize.dev/api/v4/group/wpdesk/-/packages/composer/"
 		}
 	},
-	"version": "3.6.3"
+	"version": "4.0.0"
 }

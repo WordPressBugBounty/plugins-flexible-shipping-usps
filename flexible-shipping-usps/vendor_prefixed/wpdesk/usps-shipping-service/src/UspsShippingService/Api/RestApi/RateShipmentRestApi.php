@@ -73,13 +73,17 @@ class RateShipmentRestApi implements LoggerAwareInterface
         $domestic_prices_api = $this->rest_api->get_domestic_prices_api();
         $domestic_prices_api->setLogger($this->logger);
         foreach ($shipment->packages as $package_id => $package) {
-            $search_parameters = new DomesticPricesSearchParameters($shipment->ship_from->address->postal_code, $shipment->ship_to->address->postal_code);
+            $destination_zip_code = $shipment->ship_to->address->postal_code;
+            if (is_string($destination_zip_code) && preg_match('/\A([0-9]{5})([0-9]{4})\z/', $destination_zip_code, $zip_parts)) {
+                $destination_zip_code = $zip_parts[1] . '-' . $zip_parts[2];
+            }
+            $search_parameters = new DomesticPricesSearchParameters($shipment->ship_from->address->postal_code, $destination_zip_code);
             $package_value = $this->calculate_package_value($package);
             $extra_services = $this->prepare_extra_services($package_value, $insurance);
             $this->set_package_data($search_parameters, $package, $package_value, $settings, $extra_services, $insurance);
             $api_rates_per_package[$package_id] = ['rates' => $domestic_prices_api->get_rates($search_parameters), 'extra_services' => $extra_services];
         }
-        return $this->merge_package_rates($api_rates_per_package);
+        return $this->merge_package_rates($api_rates_per_package, $settings);
     }
     private function rate_international_shipment(SettingsValues $settings, Shipment $shipment, bool $insurance): array
     {
@@ -93,7 +97,7 @@ class RateShipmentRestApi implements LoggerAwareInterface
             $this->set_package_data($search_parameters, $package, $package_value, $settings, $extra_services, $insurance);
             $api_rates_per_package[$package_id] = ['rates' => $international_prices_api->get_rates($search_parameters), 'extra_services' => $extra_services];
         }
-        return $this->merge_package_rates($api_rates_per_package);
+        return $this->merge_package_rates($api_rates_per_package, $settings);
     }
     private function prepare_extra_services(float $package_value, bool $insurance): array
     {
@@ -155,36 +159,125 @@ class RateShipmentRestApi implements LoggerAwareInterface
     {
         return (float) $settings->get_value(UspsSettingsDefinition::PACKAGE_HEIGHT, 0);
     }
-    private function merge_package_rates(array $api_rates_per_package): array
+    /**
+     * Aggregate one eligible rate per service and package.
+     *
+     * @param array          $api_rates_per_package API responses for individual packages.
+     * @param SettingsValues $settings Shipping method settings.
+     * @return array
+     */
+    private function merge_package_rates(array $api_rates_per_package, SettingsValues $settings): array
     {
-        $merged_rates = [];
-        foreach ($api_rates_per_package as $api_rates_for_package) {
-            $api_rates = $api_rates_for_package['rates'];
-            $include_extra_services = $api_rates_for_package['extra_services'];
-            foreach ($api_rates['rateOptions'] as $api_rate) {
-                $rate_data = $api_rate['rates'][0];
-                if (!is_numeric($rate_data['price'] ?? null) || !is_finite((float) $rate_data['price']) || (float) $rate_data['price'] <= 0.0) {
-                    continue;
-                }
-                $sku = $rate_data['SKU'];
-                $price = (float) $rate_data['price'] + $this->get_rate_fees_price($rate_data['fees'] ?? []) + $this->get_extra_services_price($api_rate['extraServices'] ?? [], $include_extra_services);
-                $description = $rate_data['description'];
-                $service_id = $sku . '-' . $description;
-                if (!isset($merged_rates[$service_id])) {
-                    $rate = new SingleRate();
-                    $rate->service_name = $rate_data['productName'] === '' ? $rate_data['description'] : $rate_data['productName'];
-                    $rate->service_type = $this->service_type_from_sku($sku);
-                    $rate->total_charge = new Money();
-                    $rate->total_charge->amount = $price;
-                    $rate->total_charge->currency = 'USD';
-                    $merged_rates[$service_id] = ['count' => 1, 'rate' => $rate];
-                } else {
-                    $merged_rates[$service_id]['count']++;
-                    $merged_rates[$service_id]['rate']->total_charge->amount += $price;
+        $rates_per_package = array_map(function (array $package_response) use ($settings): array {
+            return $this->prepare_package_rates($package_response, $settings);
+        }, $api_rates_per_package);
+        $fallback_services = [];
+        foreach ($rates_per_package as $rates) {
+            foreach ($rates as $candidate) {
+                if ($candidate['service_id'] === $candidate['sku_id']) {
+                    $fallback_services[$candidate['sku_id']] = \true;
                 }
             }
         }
-        return $this->get_complete_rates($merged_rates, count($api_rates_per_package));
+        $merged_rates = [];
+        $ambiguous_services = [];
+        foreach ($rates_per_package as $rates) {
+            $package_rates = [];
+            foreach ($rates as $candidate) {
+                $service_id = isset($fallback_services[$candidate['sku_id']]) ? $candidate['sku_id'] : $candidate['service_id'];
+                $rate = $candidate['rate'];
+                if (isset($package_rates[$service_id])) {
+                    $existing_rate = $package_rates[$service_id];
+                    if ($existing_rate->total_charge->amount !== $rate->total_charge->amount || $existing_rate->service_type !== $rate->service_type || $existing_rate->service_name !== $rate->service_name) {
+                        $ambiguous_services[$service_id] = \true;
+                        $this->logger->warning('Conflicting USPS rates for one package; omitting the service.', ['SKU' => $rate->service_type]);
+                    }
+                    continue;
+                }
+                $package_rates[$service_id] = $rate;
+            }
+            foreach ($package_rates as $service_id => $rate) {
+                if (!isset($merged_rates[$service_id])) {
+                    $merged_rates[$service_id] = ['count' => 1, 'rate' => $rate];
+                } else {
+                    ++$merged_rates[$service_id]['count'];
+                    $merged_rates[$service_id]['rate']->total_charge->amount += $rate->total_charge->amount;
+                }
+            }
+        }
+        return $this->get_complete_rates(array_diff_key($merged_rates, $ambiguous_services), count($api_rates_per_package));
+    }
+    /**
+     * Prepare eligible offers before choosing grouping keys or resolving conflicts.
+     *
+     * @param array          $package_response API response for one package.
+     * @param SettingsValues $settings Shipping method settings.
+     * @return array
+     */
+    private function prepare_package_rates(array $package_response, SettingsValues $settings): array
+    {
+        $rates = [];
+        foreach ($package_response['rates']['rateOptions'] as $api_rate) {
+            $rate_data = $api_rate['rates'][0];
+            if (!is_numeric($rate_data['price'] ?? null) || !is_finite((float) $rate_data['price']) || (float) $rate_data['price'] <= 0.0) {
+                continue;
+            }
+            $rate = new SingleRate();
+            $rate->service_name = $this->get_service_name($rate_data);
+            $rate->service_type = $this->service_type_from_sku($rate_data['SKU']);
+            $rate->total_charge = new Money();
+            $rate->total_charge->amount = (float) $rate_data['price'] + $this->get_rate_fees_price($rate_data['fees'] ?? []) + $this->get_extra_services_price($api_rate['extraServices'] ?? [], $package_response['extra_services']);
+            $rate->total_charge->currency = 'USD';
+            $rates[] = ['service_id' => $this->get_service_id($rate_data), 'sku_id' => $this->get_sku_service_id($rate_data), 'rate' => $rate];
+        }
+        $rates_filter = new ServiceRatesFilterRestApi($this->logger);
+        $allowed_rates = $rates_filter->filter_service_rates($settings, array_column($rates, 'rate'));
+        return array_filter($rates, static function (array $candidate) use ($allowed_rates): bool {
+            return isset($allowed_rates[$candidate['rate']->service_type]);
+        });
+    }
+    /**
+     * Keep package-specific SKU values out of a complete service identity.
+     *
+     * @param array $rate_data API rate details.
+     * @return string
+     */
+    private function get_service_id(array $rate_data): string
+    {
+        $identity = [];
+        // SKUs contain package-specific weights and zones; group by rate attributes instead.
+        foreach (['mailClass', 'description', 'priceType', 'processingCategory', 'rateIndicator', 'destinationEntryFacilityType'] as $field) {
+            if (!is_string($rate_data[$field] ?? null)) {
+                $this->logger->warning('Incomplete USPS rate identity; grouping by full SKU.', ['SKU' => $rate_data['SKU'], 'field' => $field]);
+                return $this->get_sku_service_id($rate_data);
+            }
+            $identity[] = strlen($rate_data[$field]) . ':' . $rate_data[$field];
+        }
+        return 'attributes:' . implode('', $identity);
+    }
+    /**
+     * Match complete and incomplete responses using the same full SKU and label.
+     *
+     * @param array $rate_data API rate details.
+     * @return string
+     */
+    private function get_sku_service_id(array $rate_data): string
+    {
+        $sku = $rate_data['SKU'];
+        $description = is_string($rate_data['description'] ?? null) ? $rate_data['description'] : '';
+        return 'sku:' . strlen($sku) . ':' . $sku . $description;
+    }
+    /**
+     * Use an available response label without exposing malformed optional fields.
+     *
+     * @param array $rate_data API rate details.
+     * @return string
+     */
+    private function get_service_name(array $rate_data): string
+    {
+        $description = is_string($rate_data['description'] ?? null) ? $rate_data['description'] : '';
+        $product_name = $rate_data['productName'] ?? '';
+        return is_string($product_name) && '' !== $product_name ? $product_name : $description;
     }
     private function get_rate_fees_price(array $fees): float
     {

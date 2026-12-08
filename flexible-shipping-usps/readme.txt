@@ -3,8 +3,8 @@
 Contributors: octolize,grola,sebastianpisula
 Tags: usps, usps rates, usps shipping, usps woocommerce, usps live rates
 Requires at least: 5.7
-Tested up to: 7.1
-Stable tag: 3.6.3
+Tested up to: 7.2
+Stable tag: 4.0.0
 Requires PHP: 7.4
 License: GPLv3 or later
 License URI: http://www.gnu.org/licenses/gpl-3.0.html
@@ -137,6 +137,14 @@ To determine which USPS services should be available for the customers to choose
 6. USPS Live Rates shipping methods in the cart
 
 == Changelog ==
+
+= 4.0.0 - 2026-11-07 =
+* Fixed missing USPS REST API shipping rates for orders split into packages with different weights.
+* Fixed missing USPS live rates for domestic destinations with a ZIP+4 code, including Guam.
+
+= 3.6.4 - 2026-12-01 =
+* Added support for WordPress 7.2
+* Added support for WooCommerce 11.4
 
 = 3.6.3 - 2026-10-27 =
 * Added support for WooCommerce 11.3
